@@ -495,7 +495,7 @@ export default function App() {
   const [turmasList, setTurmasList] = useState<TurmaOption[]>(DEFAULT_TURMAS);
   const [selectedTurmaKey, setSelectedTurmaKey] = useState<string>('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-  const [turmaStudents, setTurmaStudents] = useState<{ id_aluno: number; nome_aluno: string; isSalvo: boolean; hasCestaBasica?: boolean; cestaResponsavel?: string }[]>([]);
+  const [turmaStudents, setTurmaStudents] = useState<{ id_aluno: number; nome_aluno: string; isSalvo: boolean; isRematriculado?: boolean; hasCestaBasica?: boolean; cestaResponsavel?: string }[]>([]);
   const [isLoadingStudents, setIsLoadingStudents] = useState<boolean>(false);
   const [originalSnapshot, setOriginalSnapshot] = useState<typeof initialFormData | null>(null);
 
@@ -661,10 +661,12 @@ export default function App() {
 
       if (stErr) throw stErr;
 
-      const uniqueStudents: { id_aluno: number; nome_aluno: string; isSalvo: boolean; hasCestaBasica?: boolean; cestaResponsavel?: string }[] = [];
+      const uniqueStudents: { id_aluno: number; nome_aluno: string; isSalvo: boolean; isRematriculado?: boolean; hasCestaBasica?: boolean; cestaResponsavel?: string }[] = [];
       const seenIds = new Set<number>();
       (data || []).forEach((item: any) => {
-        const isSalvo = (item.status_cadastro || '').toLowerCase() === 'salva' || (item.status_cadastro || '').toLowerCase() === 'concluido';
+        const statusLower = (item.status_cadastro || '').trim().toLowerCase();
+        const isRematriculado = statusLower === 'rematriculado';
+        const isSalvo = statusLower === 'salva' || statusLower === 'salvo' || statusLower === 'concluido' || isRematriculado;
         const cestas = Array.isArray(item.ALUNOS_CESTA_BASICA)
           ? item.ALUNOS_CESTA_BASICA
           : (item.ALUNOS_CESTA_BASICA ? [item.ALUNOS_CESTA_BASICA] : []);
@@ -676,6 +678,7 @@ export default function App() {
             id_aluno: item.id_aluno,
             nome_aluno: item.nome_aluno,
             isSalvo,
+            isRematriculado,
             hasCestaBasica: Boolean(cestaDez2026),
             cestaResponsavel: cestaDez2026?.responsavel_aluno || ''
           });
@@ -1116,6 +1119,7 @@ export default function App() {
         city: addressCity,
         state: addressState,
         healthInfo: '',
+        statusCadastro: matched.status_cadastro || '',
         id_familia: matched.id_familia || null,
         siblings: loadedSiblings,
         dvaStatus: dvaStatus,
@@ -1334,9 +1338,12 @@ export default function App() {
       });
       const finalDivergences = Array.from(mergedDivergencesMap.values());
 
-      // 2. Atualizar ALUNOS com status_cadastro = 'salva', data e sinalização para o EOL
+      // 2. Atualizar ALUNOS com status_cadastro = 'salva' (ou preservar 'rematriculado'), data e sinalização para o EOL
+      const nextStatusCadastro = (foundStudent.statusCadastro || '').trim().toLowerCase() === 'rematriculado'
+        ? 'rematriculado'
+        : 'salva';
       const alunosUpdate: Record<string, any> = {
-        status_cadastro: 'salva',
+        status_cadastro: nextStatusCadastro,
         data_cadastro_salvo: new Date().toISOString()
       };
       if (formData.birthDate) {
@@ -1531,8 +1538,8 @@ export default function App() {
 
       setIsSuccess(true);
       setFoundStudent(null);
-      // Mantém o aluno na lista da turma e marca em verde como salvo!
-      setTurmaStudents(prev => prev.map(s => s.id_aluno === studentId ? { ...s, isSalvo: true } : s));
+      // Mantém o aluno na lista da turma e marca em verde como salvo/rematriculado!
+      setTurmaStudents(prev => prev.map(s => s.id_aluno === studentId ? { ...s, isSalvo: true, isRematriculado: nextStatusCadastro === 'rematriculado' } : s));
       setSelectedStudentId(String(studentId));
       resetAllFormState();
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -1916,81 +1923,99 @@ export default function App() {
                         <label className="block text-xs sm:text-sm font-semibold text-gray-700">
                           Nome Completo do Aluno
                         </label>
-                        <div className="relative">
-                          <select
-                            value={selectedStudentId}
-                            onChange={(e) => {
-                              setSelectedStudentId(e.target.value);
-                              setError(null);
-                            }}
-                            disabled={!selectedTurmaKey || isLoadingStudents}
-                            className="w-full pl-10 sm:pl-11 pr-8 py-2 sm:py-2.5 md:py-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#3b5998] focus:border-transparent transition-all outline-none text-sm sm:text-base text-gray-800 appearance-none disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed cursor-pointer"
-                            required
-                          >
-                            <option value="">
-                              {isLoadingStudents
-                                ? 'Carregando lista de alunos...'
-                                : !selectedTurmaKey
-                                ? 'Primeiro selecione a turma acima'
-                                : turmaStudents.length === 0
-                                ? 'Nenhum aluno encontrado nesta turma'
-                                : 'Selecione o aluno...'}
-                            </option>
-                            {turmaStudents.map((st) => (
-                              <option
-                                key={st.id_aluno}
-                                value={st.id_aluno}
-                                className={st.isSalvo ? "text-emerald-700 font-bold bg-emerald-50" : ""}
-                                style={st.isSalvo ? { color: '#047857', fontWeight: 700, backgroundColor: '#ecfdf5' } : undefined}
-                              >
-                                {`${st.isSalvo ? '🟢 ' : ''}${st.nome_aluno}${st.isSalvo ? ' (Salvo)' : ''}${st.hasCestaBasica ? ' 🧺 [Cesta Básica]' : ''}`}
-                              </option>
-                            ))}
-                          </select>
-                          {isLoadingStudents ? (
-                            <Loader2 className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#3b5998] w-4 h-4 sm:w-5 sm:h-5 animate-spin pointer-events-none" />
-                          ) : (
-                            <User className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4 sm:w-5 sm:h-5 pointer-events-none" />
-                          )}
-                          <ChevronDown className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 w-4 h-4 sm:w-5 sm:h-5 pointer-events-none" />
-                        </div>
-
-                        {selectedStudentId && (() => {
+                        {(() => {
                           const currentSelected = turmaStudents.find(s => String(s.id_aluno) === selectedStudentId);
-                          if (!currentSelected) return null;
                           return (
-                            <div className="space-y-2 mt-2">
-                              <div className={cn(
-                                "p-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border transition-all",
-                                currentSelected.isSalvo 
-                                  ? "bg-emerald-50 border-emerald-300 text-emerald-900" 
-                                  : "bg-amber-50 border-amber-200 text-amber-900"
-                              )}>
-                                <div className="flex items-center gap-2">
-                                  {currentSelected.isSalvo ? (
-                                    <>
-                                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                      <span>Cadastro <strong>já salvo</strong>. Pode ser aberto para alterações e novas atualizações.</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                                      <span>Cadastro <strong>pendente de validação/salvamento</strong>.</span>
-                                    </>
+                            <>
+                              <div className="relative">
+                                <select
+                                  value={selectedStudentId}
+                                  onChange={(e) => {
+                                    setSelectedStudentId(e.target.value);
+                                    setError(null);
+                                  }}
+                                  disabled={!selectedTurmaKey || isLoadingStudents}
+                                  className={cn(
+                                    "w-full pl-10 sm:pl-11 pr-8 py-2 sm:py-2.5 md:py-3 border rounded-xl focus:ring-2 focus:ring-[#3b5998] focus:border-transparent transition-all outline-none text-sm sm:text-base appearance-none disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed cursor-pointer",
+                                    currentSelected?.isSalvo
+                                      ? "bg-emerald-50 border-emerald-400 text-emerald-800 font-bold"
+                                      : "bg-gray-50 border-gray-200 text-gray-800"
                                   )}
-                                </div>
+                                  required
+                                >
+                                  <option value="">
+                                    {isLoadingStudents
+                                      ? 'Carregando lista de alunos...'
+                                      : !selectedTurmaKey
+                                      ? 'Primeiro selecione a turma acima'
+                                      : turmaStudents.length === 0
+                                      ? 'Nenhum aluno encontrado nesta turma'
+                                      : 'Selecione o aluno...'}
+                                  </option>
+                                  {turmaStudents.map((st) => (
+                                    <option
+                                      key={st.id_aluno}
+                                      value={st.id_aluno}
+                                      className={st.isSalvo ? "text-emerald-700 font-bold bg-emerald-50" : ""}
+                                      style={st.isSalvo ? { color: '#047857', fontWeight: 700, backgroundColor: '#ecfdf5' } : undefined}
+                                    >
+                                      {`${st.isSalvo ? '🟢 ' : ''}${st.nome_aluno}${st.isRematriculado ? ' (Rematriculado)' : st.isSalvo ? ' (Salvo)' : ''}${st.hasCestaBasica ? ' 🧺 [Cesta Básica]' : ''}`}
+                                    </option>
+                                  ))}
+                                </select>
+                                {isLoadingStudents ? (
+                                  <Loader2 className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#3b5998] w-4 h-4 sm:w-5 sm:h-5 animate-spin pointer-events-none" />
+                                ) : (
+                                  <User className={cn(
+                                    "absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-5 sm:h-5 pointer-events-none",
+                                    currentSelected?.isSalvo ? "text-emerald-600" : "text-gray-400"
+                                  )} />
+                                )}
+                                <ChevronDown className={cn(
+                                  "absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 sm:w-5 sm:h-5 pointer-events-none",
+                                  currentSelected?.isSalvo ? "text-emerald-600" : "text-gray-400"
+                                )} />
                               </div>
 
-                              {currentSelected.hasCestaBasica && (
-                                <div className="p-2.5 rounded-xl text-xs font-bold bg-amber-100 border border-amber-300 text-amber-950 flex items-center gap-2 shadow-xs">
-                                  <ShoppingBasket className="w-4 h-4 text-amber-700 shrink-0" />
-                                  <span>
-                                    Cesta Básica — Dezembro/2026: <strong>Aluno(a) contemplado(a) para retirada</strong>
-                                    {currentSelected.cestaResponsavel ? ` (Resp.: ${currentSelected.cestaResponsavel})` : ''}
-                                  </span>
+                              {currentSelected && (
+                                <div className="space-y-2 mt-2">
+                                  <div className={cn(
+                                    "p-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border transition-all",
+                                    currentSelected.isSalvo 
+                                      ? "bg-emerald-50 border-emerald-300 text-emerald-900" 
+                                      : "bg-amber-50 border-amber-200 text-amber-900"
+                                  )}>
+                                    <div className="flex items-center gap-2">
+                                      {currentSelected.isSalvo ? (
+                                        <>
+                                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                          <span>
+                                            {currentSelected.isRematriculado
+                                              ? <>Cadastro <strong>já salvo e Rematriculado (2027)</strong>. Pode ser aberto para alterações e novas atualizações.</>
+                                              : <>Cadastro <strong>já salvo</strong>. Pode ser aberto para alterações e novas atualizações.</>}
+                                          </span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                                          <span>Cadastro <strong>pendente de validação/salvamento</strong>.</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {currentSelected.hasCestaBasica && (
+                                    <div className="p-2.5 rounded-xl text-xs font-bold bg-amber-100 border border-amber-300 text-amber-950 flex items-center gap-2 shadow-xs">
+                                      <ShoppingBasket className="w-4 h-4 text-amber-700 shrink-0" />
+                                      <span>
+                                        Cesta Básica — Dezembro/2026: <strong>Aluno(a) contemplado(a) para retirada</strong>
+                                        {currentSelected.cestaResponsavel ? ` (Resp.: ${currentSelected.cestaResponsavel})` : ''}
+                                      </span>
+                                    </div>
+                                  )}
                                 </div>
                               )}
-                            </div>
+                            </>
                           );
                         })()}
 
@@ -1999,7 +2024,7 @@ export default function App() {
                             <div className="flex items-center gap-1.5 font-medium">
                               <span>Alunos da Turma:</span>
                               <span className="font-bold text-gray-900">
-                                {turmaStudents.filter(s => s.isSalvo).length} de {turmaStudents.length} salvos
+                                {turmaStudents.filter(s => s.isSalvo).length} de {turmaStudents.length} salvos/rematriculados
                               </span>
                             </div>
                             <span className="font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">

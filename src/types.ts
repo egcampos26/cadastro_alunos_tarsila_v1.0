@@ -68,6 +68,7 @@ export interface Student {
   state?: string;
   healthInfo?: string;
   status?: 'pending' | 'completed';
+  statusCadastro?: string;
   lastUpdated?: string;
   id_familia?: string | null;
   siblings?: SiblingInfo[];
