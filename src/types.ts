@@ -76,4 +76,11 @@ export interface Student {
   dvaAtualizacao?: string;
   documentosEntregues?: Record<string, boolean>;
   deveHistoricoOutraEscola?: boolean;
+  cestaBasicaDez2026?: boolean;
+  cestaBasicaInfo?: {
+    mes_referencia: string;
+    faixa_renda?: string;
+    responsavel_aluno?: string;
+    retirada_confirmada?: boolean;
+  } | null;
 }

@@ -3,7 +3,7 @@ import logoEmef from './assets/logo-emef.png';
 import { supabase } from './lib/supabase';
 import { Student, SiblingInfo, AdditionalContact, CampoModificadoEol, DocumentoEntregueConfig } from './types';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, User, Users, Phone, Mail, MapPin, Activity, CheckCircle2, AlertCircle, AlertTriangle, Loader2, Calendar, FileText, Settings, Lock, Eye, EyeOff, LogIn, LogOut, GraduationCap, ChevronDown, Plus, Trash2, ArrowRight, Clock, FileCheck, X } from 'lucide-react';
+import { Search, User, Users, Phone, Mail, MapPin, Activity, CheckCircle2, AlertCircle, AlertTriangle, Loader2, Calendar, FileText, Settings, Lock, Eye, EyeOff, LogIn, LogOut, GraduationCap, ChevronDown, Plus, Trash2, ArrowRight, Clock, FileCheck, X, ShoppingBasket } from 'lucide-react';
 import { cn, maskPhone } from './lib/utils';
 import FichaSaude from './components/FichaSaude';
 import FichaSaudeE from './components/FichaSaudeE';
@@ -495,7 +495,7 @@ export default function App() {
   const [turmasList, setTurmasList] = useState<TurmaOption[]>(DEFAULT_TURMAS);
   const [selectedTurmaKey, setSelectedTurmaKey] = useState<string>('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-  const [turmaStudents, setTurmaStudents] = useState<{ id_aluno: number; nome_aluno: string; isSalvo: boolean }[]>([]);
+  const [turmaStudents, setTurmaStudents] = useState<{ id_aluno: number; nome_aluno: string; isSalvo: boolean; hasCestaBasica?: boolean; cestaResponsavel?: string }[]>([]);
   const [isLoadingStudents, setIsLoadingStudents] = useState<boolean>(false);
   const [originalSnapshot, setOriginalSnapshot] = useState<typeof initialFormData | null>(null);
 
@@ -653,7 +653,7 @@ export default function App() {
     try {
       const { data, error: stErr } = await supabase
         .from('ALUNOS')
-        .select('id_aluno, nome_aluno, status_cadastro, ALUNOS_MATRICULAS!inner(serie_aluno, turma_aluno, ano_letivo_aluno)')
+        .select('id_aluno, nome_aluno, status_cadastro, ALUNOS_MATRICULAS!inner(serie_aluno, turma_aluno, ano_letivo_aluno), ALUNOS_CESTA_BASICA(ano_referencia, mes_numero, direito_cesta_basica, responsavel_aluno)')
         .eq('ALUNOS_MATRICULAS.ano_letivo_aluno', 2026)
         .eq('ALUNOS_MATRICULAS.serie_aluno', selectedTurmaObj.serie)
         .eq('ALUNOS_MATRICULAS.turma_aluno', selectedTurmaObj.turma)
@@ -661,17 +661,23 @@ export default function App() {
 
       if (stErr) throw stErr;
 
-      const uniqueStudents: { id_aluno: number; nome_aluno: string; isSalvo: boolean }[] = [];
+      const uniqueStudents: { id_aluno: number; nome_aluno: string; isSalvo: boolean; hasCestaBasica?: boolean; cestaResponsavel?: string }[] = [];
       const seenIds = new Set<number>();
       (data || []).forEach((item: any) => {
         const isSalvo = (item.status_cadastro || '').toLowerCase() === 'salva' || (item.status_cadastro || '').toLowerCase() === 'concluido';
+        const cestas = Array.isArray(item.ALUNOS_CESTA_BASICA)
+          ? item.ALUNOS_CESTA_BASICA
+          : (item.ALUNOS_CESTA_BASICA ? [item.ALUNOS_CESTA_BASICA] : []);
+        const cestaDez2026 = cestas.find((c: any) => c.ano_referencia === 2026 && c.mes_numero === 12 && String(c.direito_cesta_basica || '').toUpperCase() === 'SIM');
 
         if (!seenIds.has(item.id_aluno)) {
           seenIds.add(item.id_aluno);
           uniqueStudents.push({
             id_aluno: item.id_aluno,
             nome_aluno: item.nome_aluno,
-            isSalvo
+            isSalvo,
+            hasCestaBasica: Boolean(cestaDez2026),
+            cestaResponsavel: cestaDez2026?.responsavel_aluno || ''
           });
         }
       });
@@ -821,7 +827,8 @@ export default function App() {
           ALUNOS_CONTATOS (*),
           ALUNOS_DADOS_SAUDE (*),
           ALUNOS_RESPONSAVEL (*),
-          ALUNOS_VACINACAO (*)
+          ALUNOS_VACINACAO (*),
+          ALUNOS_CESTA_BASICA (*)
         `)
         .eq('id_aluno', studentId)
         .single();
@@ -1050,6 +1057,29 @@ export default function App() {
         ? ['SIM', 'SIM ', 'S', 'TRUE'].includes(documentos.deve_historico_outra_escola.trim().toUpperCase())
         : Boolean(documentos.deve_historico_outra_escola);
 
+      // Dados de Cesta Básica (Dezembro/2026)
+      const cestaRecords = Array.isArray(matched.ALUNOS_CESTA_BASICA)
+        ? matched.ALUNOS_CESTA_BASICA
+        : (matched.ALUNOS_CESTA_BASICA ? [matched.ALUNOS_CESTA_BASICA] : []);
+      let cestaDez = cestaRecords.find((c: any) => c.ano_referencia === 2026 && c.mes_numero === 12) || null;
+
+      if (!cestaDez && matched.cod_eol_aluno) {
+        try {
+          const { data: cestaByEol } = await supabase
+            .from('ALUNOS_CESTA_BASICA')
+            .select('*')
+            .eq('cod_eol', matched.cod_eol_aluno)
+            .eq('ano_referencia', 2026)
+            .eq('mes_numero', 12)
+            .maybeSingle();
+          if (cestaByEol) cestaDez = cestaByEol;
+        } catch (cestaErr) {
+          console.warn('Erro ao buscar cesta básica por cod_eol:', cestaErr);
+        }
+      }
+
+      const hasCestaDez2026 = Boolean(cestaDez && String(cestaDez.direito_cesta_basica || '').toUpperCase() === 'SIM');
+
       const mappedStudent: Student = {
         id: matched.id_aluno.toString(),
         name: matched.nome_aluno,
@@ -1092,7 +1122,14 @@ export default function App() {
         dvaDataRetorno: dvaDataRetorno,
         dvaAtualizacao: dvaAtualizacao,
         documentosEntregues: loadedDocumentosEntregues,
-        deveHistoricoOutraEscola: studentDeveHistorico
+        deveHistoricoOutraEscola: studentDeveHistorico,
+        cestaBasicaDez2026: hasCestaDez2026,
+        cestaBasicaInfo: cestaDez ? {
+          mes_referencia: cestaDez.mes_referencia || 'Dezembro/2026',
+          faixa_renda: cestaDez.faixa_renda || '',
+          responsavel_aluno: cestaDez.responsavel_aluno || '',
+          retirada_confirmada: Boolean(cestaDez.retirada_confirmada)
+        } : null
       };
 
       setFoundStudent(mappedStudent);
@@ -1906,7 +1943,7 @@ export default function App() {
                                 className={st.isSalvo ? "text-emerald-700 font-bold bg-emerald-50" : ""}
                                 style={st.isSalvo ? { color: '#047857', fontWeight: 700, backgroundColor: '#ecfdf5' } : undefined}
                               >
-                                {st.isSalvo ? `🟢 ${st.nome_aluno} (Salvo)` : st.nome_aluno}
+                                {`${st.isSalvo ? '🟢 ' : ''}${st.nome_aluno}${st.isSalvo ? ' (Salvo)' : ''}${st.hasCestaBasica ? ' 🧺 [Cesta Básica]' : ''}`}
                               </option>
                             ))}
                           </select>
@@ -1922,25 +1959,37 @@ export default function App() {
                           const currentSelected = turmaStudents.find(s => String(s.id_aluno) === selectedStudentId);
                           if (!currentSelected) return null;
                           return (
-                            <div className={cn(
-                              "mt-2 p-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border transition-all",
-                              currentSelected.isSalvo 
-                                ? "bg-emerald-50 border-emerald-300 text-emerald-900" 
-                                : "bg-amber-50 border-amber-200 text-amber-900"
-                            )}>
-                              <div className="flex items-center gap-2">
-                                {currentSelected.isSalvo ? (
-                                  <>
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                                    <span>Cadastro <strong>já salvo</strong>. Pode ser aberto para alterações e novas atualizações.</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Clock className="w-4 h-4 text-amber-600 shrink-0" />
-                                    <span>Cadastro <strong>pendente de validação/salvamento</strong>.</span>
-                                  </>
-                                )}
+                            <div className="space-y-2 mt-2">
+                              <div className={cn(
+                                "p-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 border transition-all",
+                                currentSelected.isSalvo 
+                                  ? "bg-emerald-50 border-emerald-300 text-emerald-900" 
+                                  : "bg-amber-50 border-amber-200 text-amber-900"
+                              )}>
+                                <div className="flex items-center gap-2">
+                                  {currentSelected.isSalvo ? (
+                                    <>
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                                      <span>Cadastro <strong>já salvo</strong>. Pode ser aberto para alterações e novas atualizações.</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                                      <span>Cadastro <strong>pendente de validação/salvamento</strong>.</span>
+                                    </>
+                                  )}
+                                </div>
                               </div>
+
+                              {currentSelected.hasCestaBasica && (
+                                <div className="p-2.5 rounded-xl text-xs font-bold bg-amber-100 border border-amber-300 text-amber-950 flex items-center gap-2 shadow-xs">
+                                  <ShoppingBasket className="w-4 h-4 text-amber-700 shrink-0" />
+                                  <span>
+                                    Cesta Básica — Dezembro/2026: <strong>Aluno(a) contemplado(a) para retirada</strong>
+                                    {currentSelected.cestaResponsavel ? ` (Resp.: ${currentSelected.cestaResponsavel})` : ''}
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           );
                         })()}
@@ -2021,6 +2070,20 @@ export default function App() {
                     Nome Completo
                   </span>
                   <h2 className="text-2xl md:text-3xl font-black text-white mt-1 uppercase text-center">{foundStudent.name}</h2>
+
+                  {foundStudent.cestaBasicaDez2026 && (
+                    <div className="mt-3 flex flex-col items-center gap-1">
+                      <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-400 text-amber-950 font-black text-xs sm:text-sm uppercase tracking-wide shadow-md border-2 border-amber-200">
+                        <ShoppingBasket className="w-4 h-4 shrink-0 text-amber-950" />
+                        <span>Cesta Básica — Dezembro/2026 (Disponível para Retirada)</span>
+                      </span>
+                      {foundStudent.cestaBasicaInfo?.responsavel_aluno && (
+                        <span className="text-[11px] font-medium text-amber-100 mt-0.5 text-center">
+                          Responsável na relação: <strong className="text-white">{foundStudent.cestaBasicaInfo.responsavel_aluno}</strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4 mt-6">
