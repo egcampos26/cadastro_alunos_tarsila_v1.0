@@ -653,10 +653,11 @@ export default function App() {
     try {
       const { data, error: stErr } = await supabase
         .from('ALUNOS')
-        .select('id_aluno, nome_aluno, status_cadastro, ALUNOS_MATRICULAS!inner(serie_aluno, turma_aluno, ano_letivo_aluno), ALUNOS_CESTA_BASICA(ano_referencia, mes_numero, direito_cesta_basica, responsavel_aluno)')
+        .select('id_aluno, nome_aluno, status_cadastro, ALUNOS_MATRICULAS!inner(serie_aluno, turma_aluno, ano_letivo_aluno, situacao_matricula), ALUNOS_CESTA_BASICA(ano_referencia, mes_numero, direito_cesta_basica, responsavel_aluno)')
         .eq('ALUNOS_MATRICULAS.ano_letivo_aluno', 2026)
         .eq('ALUNOS_MATRICULAS.serie_aluno', selectedTurmaObj.serie)
         .eq('ALUNOS_MATRICULAS.turma_aluno', selectedTurmaObj.turma)
+        .ilike('ALUNOS_MATRICULAS.situacao_matricula', 'ativo')
         .order('nome_aluno');
 
       if (stErr) throw stErr;
@@ -709,7 +710,8 @@ export default function App() {
         const { data, error: tErr } = await supabase
           .from('ALUNOS_MATRICULAS')
           .select('serie_aluno, turma_aluno')
-          .eq('ano_letivo_aluno', 2026);
+          .eq('ano_letivo_aluno', 2026)
+          .ilike('situacao_matricula', 'ativo');
 
         if (!tErr && data && data.length > 0) {
           const unique = new Map<string, TurmaOption>();
@@ -853,7 +855,10 @@ export default function App() {
       const matriculas = Array.isArray(matched.ALUNOS_MATRICULAS)
         ? matched.ALUNOS_MATRICULAS
         : (matched.ALUNOS_MATRICULAS ? [matched.ALUNOS_MATRICULAS] : []);
-      const matricula = matriculas.find((m: any) => m.ano_letivo_aluno === 2026 || m.ano_letivo === 2026) || matriculas[0] || {};
+      const matricula = matriculas.find((m: any) => (m.ano_letivo_aluno === 2026 || m.ano_letivo === 2026) && String(m.situacao_matricula || '').trim().toUpperCase() === 'ATIVO')
+        || matriculas.find((m: any) => m.ano_letivo_aluno === 2026 || m.ano_letivo === 2026)
+        || matriculas[0]
+        || {};
 
       let motherPhone = formatPhone(dadosCompletos.tel_filiacao1_pessoal_ddd, dadosCompletos.tel_filiacao1_pessoal_numero)
         || formatPhone(dadosCompletos.tel_filiacao1_residencial_ddd, dadosCompletos.tel_filiacao1_residencial_numero);
